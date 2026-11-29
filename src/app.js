@@ -445,6 +445,15 @@ function curMonthCalc() {
   const n = new Date();
   return computeMonth(view.y, view.m, periodDays(view.y, view.m), settings, { key: todayKey(), min: n.getHours() * 60 + n.getMinutes() }, mo);
 }
+/* Pay tab view: 'actual' = recorded days only; 'estimate' = recorded days + the rest of the period as full 8-hour days */
+let payMode = 'actual';
+const canEstimate = () => periodOf(view.y, view.m, settings).to >= todayKey();
+function estMonthCalc() {
+  const mo = months[monthKey(view.y, view.m)] || { days: {} };
+  const n = new Date();
+  return computeMonth(view.y, view.m, estimateDays(view.y, view.m, periodDays(view.y, view.m), settings, todayKey()), settings,
+    { key: todayKey(), min: n.getHours() * 60 + n.getMinutes() }, mo);
+}
 $$('[data-mnav]').forEach(b => b.addEventListener('click', async () => {
   let m = view.m + +b.dataset.mnav, y = view.y;
   if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; }
@@ -457,7 +466,7 @@ function renderMonthViews() {
   $$('.month-title').forEach(h => h.innerHTML = esc(T(range.start > 1 ? 'month.titlePeriod' : 'month.title', { month: range.start > 1 && LANG === 'vi' ? view.m : monthName(view.m), year: view.y }))
     + (range.start > 1 ? `<span class="period-range">${esc(fmtDM(range.from) + ' – ' + fmtDM(range.to))}</span>` : ''));
   const M = curMonthCalc();
-  renderMonth(M); renderPay(M);
+  renderMonth(M); renderPay(payMode === 'estimate' && canEstimate() ? estMonthCalc() : M, M);
 }
 function typePill(r) {
   const t = r.dt.type;
@@ -573,11 +582,15 @@ function deductionLines(D) {
   }
   return out;
 }
-function renderPay(M) {
+function renderPay(M, A = M) {
   const t = M.totals, b = payBreakdown(M), D = M.deductions;
+  const est = M !== A;
+  const modeBtn = k => `<button class="btn sm ${payMode === k ? 'primary' : 'ghost'}" data-paymode="${k}" aria-pressed="${payMode === k}">${esc(T('pay.mode.' + k))}</button>`;
+  const modeRow = canEstimate() ? `<span class="row" role="group" aria-label="${esc(T('pay.mode.aria'))}" style="margin-bottom:6px">${modeBtn('actual')}${modeBtn('estimate')}</span>` : '';
   const statusTxt = b.multi ? T('pay.status.multi') : b.single ? statusLabel(b.single.status) + ' · ' + T('pay.perMonth', { amount: fmtVnd(b.single.gross) }) : T('pay.status.none');
-  $('#payTotal').innerHTML = `<span class="small muted">${esc(T('pay.netEstimate', { month: monthInline(view.m) }))}</span>
+  $('#payTotal').innerHTML = `${modeRow}<span class="small muted">${esc(T(est ? 'pay.netProjected' : 'pay.netEstimate', { month: monthInline(view.m) }))}</span>
     <span class="v num">${fmtVnd(D.net)}</span>
+    ${est ? `<span class="small muted">${esc(T('pay.estNote', { n: t.estDays, actual: fmtVnd(A.deductions.net) }))}</span>` : ''}
     <span class="small">${esc(T('pay.grossLine', { gross: fmtVnd(D.gross), ded: fmtVnd(D.totalDeductions) }))}</span>
     <span class="row small"><span class="pill ${b.single && b.single.status === 'official' ? 'in' : ''}">${esc(statusTxt)}</span><span class="muted">${esc(T(M.policy.dayPay === 'base' ? 'pay.formulaBase' : 'pay.formula', { std: M.std }))}</span></span>
     ${t.noSalaryDays ? `<div class="notice" style="margin-top:8px">${esc(T('pay.noSalaryWarn', { n: t.noSalaryDays }))}</div>` : ''}
@@ -605,9 +618,10 @@ function renderPay(M) {
     <tr class="sub"><td>${esc(T('pay.line.deductTotal'))}</td><td class="n neg">${neg(D.totalDeductions)}</td></tr>
     <tr><td>${esc(T('pay.line.net'))}</td><td class="n">${fmtVnd(D.net)}</td></tr></tbody></table>
     <p class="small muted" style="margin-bottom:0">${esc(T('pay.note'))}</p>`;
-  renderLeaveCard(M);
-  renderContractSummary(M);
-  renderRating(M);
+  $$('[data-paymode]').forEach(x => x.onclick = () => { payMode = x.dataset.paymode; renderMonthViews(); });
+  renderLeaveCard(A);
+  renderContractSummary(A);
+  renderRating(A);
 }
 /* The month's performance rating (only when a performance item exists) */
 function renderRating(M) {
@@ -771,6 +785,7 @@ function renderSettings() {
   $('#offName').value = o.name || ''; $('#offLat').value = o.lat ?? ''; $('#offLng').value = o.lng ?? ''; $('#offRadius').value = o.radius;
   $('#mapLink').href = o.lat != null ? `https://www.google.com/maps?q=${o.lat},${o.lng}` : 'https://maps.google.com';
   $('#wLunchStart').value = w.lunchStart; $('#wLunchEnd').value = w.lunchEnd; $('#wSat').value = w.satStdHours;
+  $('#wSatLunch').checked = !!w.satLunch;
   $('#wCutoff').value = w.afternoonCutoff; $('#wTrip').value = w.tripWindowMin; $('#wDwell').value = w.dwellMin;
   $('#wLeave').value = w.leaveConfirmMin; $('#wBlock').value = w.otBlockMin; $('#wFinalize').value = w.leaveFinalizeMin;
   $('#wRoundMin').value = w.roundMin; $('#wRoundMode').value = w.roundMode;
@@ -798,6 +813,7 @@ function readSettingsForm() {
   o.radius = Math.max(30, num($('#offRadius').value, 150));
   w.lunchStart = $('#wLunchStart').value || '12:00'; w.lunchEnd = $('#wLunchEnd').value || '13:00';
   w.satStdHours = Math.min(8, Math.max(1, num($('#wSat').value, 4)));
+  w.satLunch = $('#wSatLunch').checked;
   w.afternoonCutoff = $('#wCutoff').value || '15:00';
   w.tripWindowMin = Math.max(5, num($('#wTrip').value, 60)); w.dwellMin = Math.max(1, num($('#wDwell').value, 5));
   w.leaveConfirmMin = Math.max(1, num($('#wLeave').value, 3)); w.otBlockMin = Math.max(1, num($('#wBlock').value, 30));
@@ -808,7 +824,7 @@ function readSettingsForm() {
   saveSettings();
   $('#mapLink').href = o.lat != null ? `https://www.google.com/maps?q=${o.lat},${o.lng}` : 'https://maps.google.com';
 }
-['#setName', '#offName', '#offLat', '#offLng', '#offRadius', '#wLunchStart', '#wLunchEnd', '#wSat', '#wCutoff', '#wTrip', '#wDwell', '#wLeave', '#wFinalize', '#wBlock', '#wRoundMin', '#wRoundMode', '#wStd', '#wTrackStart', '#wTrackEnd']
+['#setName', '#offName', '#offLat', '#offLng', '#offRadius', '#wLunchStart', '#wLunchEnd', '#wSat', '#wSatLunch', '#wCutoff', '#wTrip', '#wDwell', '#wLeave', '#wFinalize', '#wBlock', '#wRoundMin', '#wRoundMode', '#wStd', '#wTrackStart', '#wTrackEnd']
   .forEach(s => $(s).addEventListener('change', () => { readSettingsForm(); if (['#offName', '#offLat', '#offLng', '#offRadius', '#wTrackStart', '#wTrackEnd', '#wCutoff', '#wDwell', '#wTrip', '#wFinalize', '#wLunchStart', '#wLunchEnd'].includes(s)) startGps(); toast(T('set.saved')); }));
 function renderWifiList(nets, canScan) {
   $('#wifiList').innerHTML = nets.length
@@ -963,7 +979,7 @@ $('#itSave').addEventListener('click', () => {
   editItemId = null; afterPolicy(T('item.saved'));
 });
 /* Share the rules (not salaries or timesheets) with colleagues */
-const POLICY_WORK_KEYS = ['workDays', 'lunchStart', 'lunchEnd', 'satStdHours', 'stdDaysMode', 'roundMin', 'roundMode', 'otBlockMin', 'congUnitMin'];
+const POLICY_WORK_KEYS = ['workDays', 'lunchStart', 'lunchEnd', 'satStdHours', 'satLunch', 'stdDaysMode', 'roundMin', 'roundMode', 'otBlockMin', 'congUnitMin'];
 $('#polExport').addEventListener('click', async () => {
   const work = {}; POLICY_WORK_KEYS.forEach(k => work[k] = settings.work[k]);
   const data = { type: 'olive-timekeeper-policy', version: 1, work, policy: policyOf(settings) };

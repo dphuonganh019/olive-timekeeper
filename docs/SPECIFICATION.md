@@ -1,6 +1,6 @@
 # Olive Timekeeper — Requirements Specification
 
-Version 1.1 · October 2026 · Author: Phuong Anh
+Version 1.2 · November 2026 · Author: Phuong Anh
 
 ## Contents
 
@@ -102,11 +102,11 @@ All calculations use check-in/out times rounded down to 15-minute blocks. Workda
 | ID | Rule | Example |
 | --- | --- | --- |
 | BR-01 | Check-in and check-out are both rounded **down** to 15-minute blocks (block size and rounding mode are configurable) | 06:07 → 06:00 · 06:47 → 06:45 · 17:43 → 17:30 |
-| BR-02 | Hours worked = check-out − check-in − the overlap with lunch (12:00–13:00). Lunch is only subtracted when the shift spans it | 08:00–17:00 = 8 h · 13:00–17:00 = 4 h · 08:00–12:00 = 4 h |
+| BR-02 | Hours worked = check-out − check-in − the overlap with lunch (12:00–13:00): lunch time never counts as work. A shift across the break loses the whole hour; a shift starting or ending inside it loses only the minutes inside it. A worked Saturday has no lunch break (setting "Deduct the lunch break on Saturdays", off by default), so its overtime starts at 12:00 | 08:00–17:00 = 8 h · 13:00–17:00 = 4 h · 08:00–12:00 = 4 h · 12:30–17:00 = 4 h · Saturday 08:00–17:00 = 9 h |
 | BR-03 | Monday–Friday workdays = whole hours ÷ 8, capped at 1. A partial hour earns nothing | 4h45 → 0.5 · 7 h → 0.875 · 8h15 → 1 |
 | BR-04 | A Monday–Friday day with a business trip: 7 hours or more counts as 1 workday; under 7 hours follows BR-03 | 09:30–17:30 with a trip → 1 · 09:30–17:15 → 0.75 |
 | BR-05 | Saturday: 4 standard hours = 1 workday; under 4 hours counts whole hours ÷ 4 | 08:00–12:00 → 1 · 08:00–11:30 → 0.75 |
-| BR-06 | 150% overtime (Monday–Saturday): time beyond the standard hours (8; Saturday 4), rounded down to 30-minute steps; under 30 minutes earns nothing | 08:00–17:15 → 0 · 08:00–17:43 → 0.5 h · 06:30–17:00 → 1.5 h |
+| BR-06 | 150% overtime (Monday–Saturday): time beyond the standard hours (8; Saturday 4), rounded down to 30-minute steps; under 30 minutes earns nothing. Counted automatically unless the policy requires approval (BR-29) | 08:00–17:15 → 0 · 08:00–17:43 → 0.5 h · 06:30–17:00 → 1.5 h · Saturday 08:00–17:00 → 5 h |
 | BR-07 | 200% overtime: Sundays and compensatory days off. All hours worked (lunch excluded), in 30-minute steps; no regular workday credit | Sunday 08:00–17:00 → 8 h × 200% |
 | BR-08 | 300% overtime: public holidays. All hours worked (lunch excluded), in 30-minute steps | 24 Nov 08:00–17:00 → 8 h × 300% |
 | BR-09 | A public holiday or compensatory day falling on Monday–Saturday earns 1 paid workday whether or not the user works | 24 Nov 2026 (Tuesday) → 1 holiday workday |
@@ -126,7 +126,9 @@ All calculations use check-in/out times rounded down to 15-minute blocks. Workda
 | BR-27 | Pay items are added to day pay: per workday × amount; per day worked through the whole lunch break × amount (check-in ≤ lunch start and check-out ≥ lunch end); monthly amount × workdays ÷ standard; fixed monthly amount; performance = base salary × the month's rating % × workdays ÷ standard. WFH days count as workdays; paid leave and holidays do not | 20,000 × 19 workdays = 380,000 |
 | BR-28 | Each item is taxable, tax-free, or a cash meal allowance tax-free up to the legal cap (730,000 a month; 1,200,000 from 1 July 2026, Decree 253/2026 Art. 8), the excess being taxable | Lunch 840,000 → all tax-free |
 | BR-29 | With overtime approval on, only the approved hours entered for a day are paid, at that day's multiplier; hours worked beyond the standard that are not approved are shown as pending | Worked 2.5 h extra, 2 h approved → 2 h × 150%, 0.5 h pending |
-| BR-30 | WFH limit = floor(limit % × standard workdays); more WFH days in the month → a warning | 30% × 21 = 6 days |
+| BR-30 | WFH limit = floor(limit % × standard workdays); more WFH days in the month → a warning only: the days are still counted and paid (confirmed) | 30% × 21 = 6 days |
+| BR-39 | A WFH day on a workday with no check-in counts as 1 full workday (8 h, no overtime) with every allowance, the lunch allowance included (confirmed). A WFH day with times follows the times: the lunch allowance needs the shift to cover the whole lunch break. With times entered, the day is counted from the times | WFH, no times → 1 workday |
+| BR-40 | Pay estimate to the end of the period: days before today as recorded (overtime included); today, unless checked out, and every later workday as a full standard day (8 h; Saturday = 1 workday) without overtime and with the lunch allowance. Planned leave on those days is kept; approved overtime entered ahead is ignored. Holidays and rest days are unchanged | Today 10 Aug, period 24 Jul – 23 Aug → 11 recorded days + 9 estimated days + 1 day of leave |
 | BR-31 | Days for the 13th-month salary = workdays + paid holidays + paid leave under a contract, summed over the calendar year | — |
 | BR-32 | Leave can be entered by half day (preset 1) or by whole hours (preset 2, 1–7 h or the whole day) | 2 h leave + 10:30–17:30 worked → 0.25 leave + 0.75 workday |
 | BR-33 | Pay period: the calendar month (start day 1, preset 1) or, with start day S (1–28), from day S of the previous month to day S−1, named after the month it ends in. Standard workdays, pay, allowances, insurance and tax are calculated per period; annual leave and the 13th-month days per calendar year | Start 24 → "November 2026" = 24 Oct – 23 Nov, 21 standard workdays |
@@ -391,6 +393,7 @@ As an employee, I want to know roughly what I will take home this month, with ev
 - AC-17.5: Amounts are rounded to the dong and formatted for the chosen language (1,219,906 ₫ / 1.219.906 ₫); deductions are shown in red with a minus sign.
 - AC-17.6: A Leave card shows annual leave used in the year / quota, leave left (red with a warning when negative) and this month's paid · unpaid leave days.
 - AC-17.7: A Contract & salary card lists both periods (dates, gross, base) with "Edit in Settings", which opens the Settings section.
+- AC-17.8: For the current or a future pay period, two buttons switch the Pay tab between "Actual so far" (recorded days only, the default) and "Estimate to period end" (BR-40). The estimate shows "Projected take-home pay for …", the number of estimated days and the actual take-home pay so far; every line, insurance and tax are recalculated on the estimate. Past periods show only the actual pay.
 
 ## 8. Epic 5 – Excel and PDF export
 
@@ -449,6 +452,7 @@ As an employee, I want to adjust the thresholds if my company changes its policy
 | --- | --- | --- | --- |
 | Lunch break from – until | 12:00 – 13:00 | Any time | BR-02 |
 | Saturday standard hours (= 1 workday) | 4 hours | 1–8, step 0.5 | BR-05, BR-06 |
+| Deduct the lunch break on Saturdays | Off | On · Off | BR-02 |
 | Leaving after this time = check-out (cutoff) | 15:00 | Any time | AC-07.2, AC-08.5 |
 | Leaving within (first minutes) = business trip | 60 minutes | ≥ 5 | AC-06.1 |
 | At the office for (minutes) = check-in | 5 minutes | ≥ 1 | AC-05.2 |
@@ -586,7 +590,7 @@ Automatic check-in has not yet been tested on a real phone, and some business ru
 | ID | Question | Current behaviour |
 | --- | --- | --- |
 | Q-01 | How is a Saturday under 4 hours counted? | Whole hours ÷ 4 (3 hours = 0.75) |
-| Q-02 | Does Saturday work beyond 4 hours earn 150% OT from the 5th hour? | Yes (Saturday 08:00–17:00 = 4 h OT) |
+| Q-02 | Does Saturday work beyond 4 hours earn 150% OT from the 5th hour? | Yes, with no lunch break on Saturdays (confirmed): Saturday 08:00–17:00 = 5 h OT |
 | Q-03 | Does "business-trip day ≥ 7 hours = 1 workday" apply on Saturdays? | Monday–Friday only |
 | Q-04 | How is a trip that starts from home, without stopping at the office, recorded? | Not automatic; tap the widget or edit the times |
 | Q-05 | Are late arrivals or early departures penalised separately? | Only fewer workdays, by whole hours |
