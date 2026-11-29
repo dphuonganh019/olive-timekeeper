@@ -59,7 +59,9 @@ not hard-coded. Two reference profiles:
   counted and paid.
 - OT is paid only when a request was approved by the project lead; extra hours
   worked without approval are never paid as OT.
-- Lunch break 11:45–12:45; the daily lunch allowance requires working through it.
+- Lunch break 11:45–12:45; the daily lunch allowance requires a shift across the
+  whole break (07:45–11:45 → none; 10:45–13:00 → paid). WFH days get every
+  allowance as normal; a WFH day with no times gets the lunch allowance too.
 - Leave is counted in 1-hour units, paid on the insurance base salary, and counts
   toward the 13th-month salary.
 - Many allowances, some taxable and some not; allowances and performance pay are

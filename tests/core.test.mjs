@@ -798,13 +798,23 @@ test('preset 2: a WFH day with no times counts as one full workday', () => {
   const s = office(OFF);
   const r = computeDay('2026-08-05', { wfh: true }, s);
   assert.equal(r.cong, 1); assert.equal(r.wfh, true); assert.equal(r.workedMin, 480); assert.equal(r.ot150, 0);
-  assert.equal(r.spansLunch, false);                                 // no lunch allowance without times
+  assert.equal(r.spansLunch, true);                                  // all allowances, lunch included
   assert.equal(computeDay('2026-08-05', { wfh: true, leave: { type: 'paid', part: 'am' } }, s).cong, 0.5);
   assert.equal(computeDay('2026-08-08', { wfh: true }, s).cong, 0);   // Saturday: rest day
   assert.equal(computeDay('2026-08-05', { wfh: true, manualIn: '08:30', manualOut: '12:30' }, s).cong, 0.375); // times given: counted from them
   assert.equal(computeDay('2026-10-06', { wfh: true }, S).cong, 0);   // preset 1: WFH not allowed
   const M = computeMonth(2026, 8, { '2026-08-05': { wfh: true } }, s);
-  assert.equal(M.totals.wfhDays, 1); assert.equal(item(M, 'living'), 20000);
+  assert.equal(M.totals.wfhDays, 1); assert.equal(item(M, 'living'), 20000); assert.equal(item(M, 'lunch'), 40000);
+});
+
+test('preset 2: the lunch allowance needs a shift across the whole 11:45–12:45 break, WFH or not', () => {
+  const s = office(OFF);
+  for (const wfh of [false, true]) {
+    const lunch = (i, o) => item(computeMonth(2026, 8, { '2026-08-05': { manualIn: i, manualOut: o, wfh } }, s), 'lunch');
+    assert.equal(lunch('07:45', '11:45'), 0, 'morning only, wfh ' + wfh);
+    assert.equal(lunch('10:45', '13:00'), 40000, 'across lunch, wfh ' + wfh);
+    assert.equal(lunch('12:45', '17:30'), 0, 'afternoon only, wfh ' + wfh);
+  }
 });
 
 test('preset 2: WFH above the 30% limit is only flagged, never cut', () => {

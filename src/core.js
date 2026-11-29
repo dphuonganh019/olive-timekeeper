@@ -177,8 +177,8 @@ function computeDay(key, rec, settings, opts) {
   r.wfh = !!(rec && rec.wfh && P.wfh);
   r.estimated = false;
   const workday = r.dt.type === 'weekday' || r.dt.type === 'saturday';
-  // A WFH day with no times counts as one full workday
-  if (workday && r.wfh && !r.inHM) assumeFullDay(r, settings);
+  // A WFH day with no times counts as one full workday, with every allowance (the lunch allowance included)
+  if (workday && r.wfh && !r.inHM) { assumeFullDay(r, settings); r.spansLunch = true; }
   // Pay estimate: a day still to come (or today, not checked out yet) counts as a full standard day without overtime
   if (workday && rec && rec.estimate && !(r.inHM && r.outHM && !r.live)) { assumeFullDay(r, settings); r.spansLunch = true; r.estimated = true; }
   // Overtime that needs approval: pay the approved hours at the day's rate; recorded overtime is kept for reference
