@@ -69,7 +69,7 @@ function migrateHolidays(list) {
 const THIRD = 100 / 3;
 const POLICY_PRESETS = {
   gross: {
-    work: { workDays: [1, 2, 3, 4, 5, 6], satStdHours: 4, lunchStart: '12:00', lunchEnd: '13:00', stdDaysMode: '26' },
+    work: { workDays: [1, 2, 3, 4, 5, 6], satStdHours: 4, satLunch: false, lunchStart: '12:00', lunchEnd: '13:00', stdDaysMode: '26' },
     policy: () => ({
       preset: 'gross', periodStart: 1, dayPay: 'gross', otBasis: 'base', leavePay: 'base', otApproval: false, leaveUnitHours: 4,
       wfh: false, wfhCapPct: 0, t13: false, t13Basis: 'base', leaveAccrual: 'monthly', leaveFrom: 'official', holidayAsWork: false,
@@ -114,6 +114,7 @@ const DEFAULT_SETTINGS = () => ({
     nightStart: '22:00', nightEnd: '06:00', // night work (Labour Code 2019, Art. 106)
     lunchStart: '12:00', lunchEnd: '13:00',
     satStdHours: 4,          // Saturday 8:00–12:00 = 1 workday
+    satLunch: false,         // false = no lunch break on a worked Saturday: hours after 12:00 count straight away
     afternoonCutoff: '15:00',// leaving the office after this time = check-out
     tripWindowMin: 60,       // leaving within the first 60 min after check-in = business trip
     dwellMin: 5,             // inside the office zone for 5 min = check-in
@@ -174,10 +175,16 @@ function computeDay(key, rec, settings, opts) {
   const r = computeWorkDay(key, rec, settings, opts);
   const P = policyOf(settings);
   r.wfh = !!(rec && rec.wfh && P.wfh);
+  r.estimated = false;
+  const workday = r.dt.type === 'weekday' || r.dt.type === 'saturday';
+  // A WFH day with no times counts as one full workday
+  if (workday && r.wfh && !r.inHM) assumeFullDay(r, settings);
+  // Pay estimate: a day still to come (or today, not checked out yet) counts as a full standard day without overtime
+  if (workday && rec && rec.estimate && !(r.inHM && r.outHM && !r.live)) { assumeFullDay(r, settings); r.spansLunch = true; r.estimated = true; }
   // Overtime that needs approval: pay the approved hours at the day's rate; recorded overtime is kept for reference
   r.otRecorded = r.ot150 + r.ot200 + r.ot300 + r.otn200 + r.otn270 + r.otn390; r.otPending = 0; r.otApproved = null;
   if (P.otApproval) {
-    const ap = Math.max(0, Math.round((+(rec && rec.otApproved) || 0) * 60));
+    const ap = r.estimated ? 0 : Math.max(0, Math.round((+(rec && rec.otApproved) || 0) * 60)); // the estimate has no overtime
     r.otApproved = ap;
     r.ot150 = r.ot200 = r.ot300 = r.otn200 = r.otn270 = r.otn390 = 0;
     if (r.dt.type === 'holiday') r.ot300 = ap;
@@ -196,6 +203,26 @@ function computeDay(key, rec, settings, opts) {
   r.cong = Math.max(0, Math.min(r.cong, 1 - amt));        // leave + work never exceed 1 workday
   if (lv.type === 'paid') r.paidLeave = amt; else r.unpaidLeave = amt;
   return r;
+}
+
+/* Turns a computed day into one full standard workday: 1 workday, the standard hours, no overtime. */
+function assumeFullDay(r, settings) {
+  const std = r.dt.type === 'saturday' ? (+settings.work.satStdHours || 4) * 60 : 480;
+  r.cong = 1; r.workedMin = std; r.regularMin = std; r.rawExtra = 0;
+  r.ot150 = r.ot200 = r.ot300 = r.otn200 = r.otn270 = r.otn390 = r.nightMin = 0;
+  r.missingOut = false; r.invalid = false; r.live = false; r.provisionalOut = false;
+}
+
+/* Pay estimate to the end of the pay period: days before today keep what was recorded; today (unless checked out)
+   and the days after it are marked to count as full standard workdays without overtime. Planned leave entered on those
+   days is kept; overtime (recorded or approved) is not counted. Returns a new {key: rec} map for computeMonth. */
+function estimateDays(y, m, days, settings, today) {
+  const out = { ...days };
+  for (const key of periodOf(y, m, settings).keys) {
+    if (key < today) continue;
+    out[key] = { ...(days[key] || {}), estimate: true };
+  }
+  return out;
 }
 
 function computeWorkDay(key, rec, settings, opts) {
@@ -219,7 +246,7 @@ function computeWorkDay(key, rec, settings, opts) {
   };
   if ((dt.type === 'holiday' || dt.type === 'comp') && dt.work) r.paidCong = 1; // paid holiday on a workday
   if (!inHM) return r;
-  const RB = Math.max(1, +w.roundMin || 15), mode = w.roundMode || 'company';
+  const RB = Math.max(1, +w.roundMin || 15), mode = w.roundMode || 'down';
   const rIn = m => mode === 'none' ? m : mode === 'nearest' ? Math.round(m / RB) * RB : mode === 'down' ? Math.floor(m / RB) * RB : Math.ceil(m / RB) * RB;
   const rOut = m => mode === 'none' ? m : mode === 'nearest' ? Math.round(m / RB) * RB : Math.floor(m / RB) * RB;
   const inMin = rIn(toMin(inHM));
@@ -232,7 +259,11 @@ function computeWorkDay(key, rec, settings, opts) {
   outMin = rOut(outMin);
   r.outR = fromMin(outMin);
   if (outMin <= inMin) { r.invalid = !r.live && toMin(outHM) <= toMin(inHM); return r; }
-  r.lunchMin = overlap(inMin, outMin, toMin(w.lunchStart), toMin(w.lunchEnd));
+  // Lunch time never counts as work: a shift across the break loses the whole hour, a shift starting or ending inside
+  // it loses only the minutes inside it (12:55–17:05 → 4 h). A worked Saturday has no lunch break unless the settings
+  // say so (Sat 08:00–12:00, overtime from 12:00).
+  const noLunch = dt.type === 'saturday' && !w.satLunch;
+  r.lunchMin = noLunch ? 0 : overlap(inMin, outMin, toMin(w.lunchStart), toMin(w.lunchEnd));
   r.spansLunch = toMin(inHM) <= toMin(w.lunchStart) && (r.live ? outMin : toMin(outHM)) >= toMin(w.lunchEnd);
   r.workedMin = outMin - inMin - r.lunchMin;
   const B = Math.max(1, +w.otBlockMin || 30);
@@ -441,7 +472,7 @@ function computeMonth(y, m, days, settings, now, month) {
     workPay: 0, holidayPay: 0, leavePay: 0, ot150Pay: 0, ot200Pay: 0, ot300Pay: 0,
     otn200Pay: 0, otn270Pay: 0, otn390Pay: 0, nightPay: 0, itemsPay: 0,
     basePay: 0, otPay: 0, total: 0, tripDays: 0, missing: 0, noSalaryDays: 0,
-    wfhDays: 0, otPending: 0, lunchDays: 0, t13Cong: 0 };
+    wfhDays: 0, otPending: 0, lunchDays: 0, t13Cong: 0, estDays: 0 };
   const raw = { workPay: 0, holidayPay: 0, leavePay: 0, ot150Pay: 0, ot200Pay: 0, ot300Pay: 0, otn200Pay: 0, otn270Pay: 0, otn390Pay: 0, nightPay: 0 };
   const NIGHT = { otn200: 2, otn270: 2.7, otn390: 3.9 };
   for (const key of period.keys) {
@@ -489,6 +520,7 @@ function computeMonth(y, m, days, settings, now, month) {
     for (const k in NIGHT) raw[k + 'Pay'] += r[k] / 60 * NIGHT[k] * r.hourly;
     raw.nightPay += r.nightMin / 60 * 0.3 * r.hourly;
     if (r.trip) t.tripDays++;
+    if (r.estimated && r.cong > 0) t.estDays++;
     if (r.missingOut || r.invalid) t.missing++;
     rows.push(r);
   }

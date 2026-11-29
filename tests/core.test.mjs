@@ -8,8 +8,8 @@ const ctx = {};
 vm.createContext(ctx);
 const src = f => readFileSync(new URL('../src/' + f, import.meta.url), 'utf8');
 vm.runInContext(src('core.js') + '\n' + src('i18n.js') +
-  ';this.X={computeDay,computeMonth,contractOf,progressiveTax,leaveUsed,POLICY_PRESETS,stdDays,periodOf,payMonthOf,t13For,gpsStep,geofenceReplay,DEFAULT_SETTINGS,settleLeave,leaveFinalMin,migrateHolidays,dayType,I18N,T,setLang,eventText,signalText,holidayName,dayLabel};', ctx);
-const { computeDay, computeMonth, contractOf, progressiveTax, leaveUsed, POLICY_PRESETS, stdDays, periodOf, payMonthOf, t13For, geofenceReplay, DEFAULT_SETTINGS, settleLeave, leaveFinalMin } = ctx.X;
+  ';this.X={computeDay,computeMonth,contractOf,progressiveTax,leaveUsed,POLICY_PRESETS,stdDays,periodOf,payMonthOf,t13For,estimateDays,gpsStep,geofenceReplay,DEFAULT_SETTINGS,settleLeave,leaveFinalMin,migrateHolidays,dayType,I18N,T,setLang,eventText,signalText,holidayName,dayLabel};', ctx);
+const { computeDay, computeMonth, contractOf, progressiveTax, leaveUsed, POLICY_PRESETS, stdDays, periodOf, payMonthOf, t13For, estimateDays, geofenceReplay, DEFAULT_SETTINGS, settleLeave, leaveFinalMin } = ctx.X;
 const S = DEFAULT_SETTINGS();
 const day = (i, o, key = '2026-10-06') => computeDay(key, { manualIn: i, manualOut: o }, S);
 const at = (d, h, m) => new Date(2026, 9, d, h, m).getTime();
@@ -749,4 +749,106 @@ test('the calculations do not depend on the display language', () => {
   setLang('en'); const en = sample();
   setLang('vi'); const vi = sample();
   assert.deepEqual(en, vi);
+});
+
+/* ===== Lunch break, Saturdays, WFH and the pay estimate ===== */
+test('lunch: a shift across the break loses the whole hour; a shift starting or ending inside it loses only those minutes', () => {
+  assert.equal(day('08:00', '17:00').lunchMin, 60);
+  assert.equal(day('11:00', '14:00').lunchMin, 60);
+  const late = day('12:30', '17:00');
+  assert.equal(late.lunchMin, 30); assert.equal(late.workedMin, 240); assert.equal(late.cong, 0.5);
+  const early = day('08:00', '12:30');
+  assert.equal(early.lunchMin, 30); assert.equal(early.workedMin, 240); assert.equal(early.cong, 0.5);
+  assert.equal(day('13:00', '17:00').lunchMin, 0);
+  assert.equal(day('08:00', '12:00').lunchMin, 0);
+});
+
+test('preset 1: a worked Saturday has no lunch break, so overtime starts at 12:00', () => {
+  const sat = day('08:00', '17:00', '2026-10-10');
+  assert.equal(sat.dt.type, 'saturday');
+  assert.equal(sat.lunchMin, 0); assert.equal(sat.workedMin, 540);
+  assert.equal(sat.cong, 1); assert.equal(sat.ot150, 300);           // 12:00–17:00 = 5 h at 150%
+  assert.equal(day('08:00', '13:00', '2026-10-10').ot150, 60);        // the hour 12:00–13:00 is overtime
+  assert.equal(day('08:00', '12:29', '2026-10-10').ot150, 0);         // under 30 min extra: no overtime
+  const withLunch = { ...S, work: { ...S.work, satLunch: true } };
+  const r = computeDay('2026-10-10', { manualIn: '08:00', manualOut: '17:00' }, withLunch);
+  assert.equal(r.lunchMin, 60); assert.equal(r.ot150, 240);
+  assert.equal(day('08:00', '17:00', '2026-10-11').lunchMin, 60);    // Sunday still deducts lunch (Q-06)
+  assert.equal(POLICY_PRESETS.gross.work.satLunch, false);
+});
+
+test('preset 2: Saturday is a rest day and still deducts the lunch break', () => {
+  const r = computeDay('2026-08-08', { manualIn: '08:00', manualOut: '17:00', otApproved: 8 }, office(OFF));
+  assert.equal(r.dt.type, 'rest'); assert.equal(r.lunchMin, 60); assert.equal(r.otRecorded, 480);
+});
+
+test('preset 1 counts overtime automatically; preset 2 only pays approved overtime', () => {
+  assert.equal(day('08:00', '18:00').ot150, 60);
+  const b = computeDay('2026-08-03', { manualIn: '08:00', manualOut: '18:00' }, office(OFF));
+  assert.equal(b.ot150, 0); assert.equal(b.otPending, 60);
+});
+
+test('rounding falls back to rounding both times down when the mode is missing', () => {
+  const s = { ...S, work: { ...S.work } }; delete s.work.roundMode;
+  const r = computeDay('2026-10-06', { manualIn: '06:07', manualOut: '17:00' }, s);
+  assert.equal(r.inR, '06:00');
+});
+
+test('preset 2: a WFH day with no times counts as one full workday', () => {
+  const s = office(OFF);
+  const r = computeDay('2026-08-05', { wfh: true }, s);
+  assert.equal(r.cong, 1); assert.equal(r.wfh, true); assert.equal(r.workedMin, 480); assert.equal(r.ot150, 0);
+  assert.equal(r.spansLunch, false);                                 // no lunch allowance without times
+  assert.equal(computeDay('2026-08-05', { wfh: true, leave: { type: 'paid', part: 'am' } }, s).cong, 0.5);
+  assert.equal(computeDay('2026-08-08', { wfh: true }, s).cong, 0);   // Saturday: rest day
+  assert.equal(computeDay('2026-08-05', { wfh: true, manualIn: '08:30', manualOut: '12:30' }, s).cong, 0.375); // times given: counted from them
+  assert.equal(computeDay('2026-10-06', { wfh: true }, S).cong, 0);   // preset 1: WFH not allowed
+  const M = computeMonth(2026, 8, { '2026-08-05': { wfh: true } }, s);
+  assert.equal(M.totals.wfhDays, 1); assert.equal(item(M, 'living'), 20000);
+});
+
+test('preset 2: WFH above the 30% limit is only flagged, never cut', () => {
+  const days = {};
+  for (const [k, rec] of Object.entries(weekdays(2026, 8))) days[k] = { ...rec, wfh: true };
+  const M = computeMonth(2026, 8, days, office(OFF));
+  assert.equal(M.totals.wfhDays, 21); assert.equal(M.totals.wfhCap, 6);
+  assert.equal(M.totals.cong, 21); assert.equal(M.totals.workPay, 19658063);
+});
+
+test('pay estimate: recorded days until yesterday, then full 8-hour days without overtime to the period end', () => {
+  const s = office(OFF), today = '2026-08-10';                        // pay period 24 Jul – 23 Aug
+  const days = {};
+  for (const [k, rec] of Object.entries(weekdays(2026, 8, '08:30', '19:30'))) if (k < today) days[k] = { ...rec, otApproved: 1 };
+  days['2026-08-12'] = { otApproved: 3 };                             // approved overtime ahead is not estimated
+  days['2026-08-14'] = { leave: { type: 'paid', part: 'full' } };     // planned leave is kept
+  const A = computeMonth(2026, 8, days, s);
+  const E = computeMonth(2026, 8, estimateDays(2026, 8, days, s, today), s);
+  assert.equal(A.totals.cong, 11);                                     // 27 Jul – 7 Aug
+  assert.equal(E.totals.estDays, 9);                                   // 10–21 Aug minus the leave day
+  assert.equal(E.totals.cong, 20); assert.equal(E.totals.paidLeave, 1);
+  assert.equal(E.totals.ot150, 11 * 60);                               // only the approved hours already worked
+  assert.equal(E.totals.workPay + E.totals.leavePay, 19658063);        // a full month
+  assert.equal(item(E, 'lunch'), 40000 * 20);                          // estimated days get the lunch allowance
+  assert.ok(E.deductions.net > A.deductions.net);
+  assert.equal(E.rows.find(r => r.key === '2026-08-07').estimated, false);
+  assert.equal(E.rows.find(r => r.key === '2026-08-10').estimated, true);
+});
+
+test('pay estimate: today counts as recorded once checked out, otherwise as a full day', () => {
+  const s = office(OFF), today = '2026-08-10';
+  const done = estimateDays(2026, 8, { [today]: { manualIn: '08:30', manualOut: '12:30' } }, s, today);
+  assert.equal(computeDay(today, done[today], s).cong, 0.375);
+  const open = estimateDays(2026, 8, { [today]: { manualIn: '08:30' } }, s, today);
+  const r = computeDay(today, open[today], s, { nowMin: 10 * 60 });
+  assert.equal(r.cong, 1); assert.equal(r.estimated, true);
+  const past = estimateDays(2026, 8, {}, s, '2026-08-24');             // the period is over: nothing estimated
+  assert.equal(computeMonth(2026, 8, past, s).totals.estDays, 0);
+});
+
+test('pay estimate (preset 1): a Saturday ahead counts as one workday, Sundays and holidays stay as they are', () => {
+  const s = withContract({ official: { from: '2026-01-01', base: 7000000, gross: 14000000 } });
+  const E = computeMonth(2026, 11, estimateDays(2026, 11, {}, s, '2026-11-01'), s);
+  assert.equal(E.totals.cong, 24);                                     // 25 Mon–Sat days minus the 24 Nov holiday
+  assert.equal(E.totals.paidCong, 1);
+  assert.equal(E.totals.ot200 + E.totals.ot150, 0);
 });

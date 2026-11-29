@@ -38,8 +38,12 @@ not hard-coded. Two reference profiles:
 - Core hours 08:00–17:00. On business-trip days staff often arrive 06:00–06:30.
 - Worked time = check-in to check-out, **rounded down to 15-minute blocks**
   (06:07 → 06:00, 06:47 → 06:45).
-- Lunch (1h) is deducted **only if the shift crosses lunch**. A half day
+- Lunch time never counts as work: a shift crossing lunch loses the whole hour;
+  one starting or ending inside it loses only those minutes. A half day
   13:00–17:00 = 0.5 công.
+- **Saturday has no lunch break**: hours after 12:00 are OT straight away
+  (Sat 08:00–17:00 = 5h OT). Configurable (`work.satLunch`).
+- OT is counted **automatically** from the recorded times (no approval).
 - OT = worked time − 9h (8h work + 1h lunch). A remainder of **30 min or more**
   counts as OT, in **0.5h minimum steps**.
 - OT rates: 150% / 200% / 300%.
@@ -50,14 +54,21 @@ not hard-coded. Two reference profiles:
 - Work week: Mon–Fri only.
 - Pay period: 24th of the previous month → 23rd of the current month (counted as
   the current month's pay).
-- WFH counts as a full workday, **capped at 30% of workdays per month**.
-- OT is paid only when a request was approved by the manager.
+- WFH counts as a full workday (a WFH day with no times = 1 công). The 30% of
+  workdays per month limit is **a warning only** — WFH days above it are still
+  counted and paid.
+- OT is paid only when a request was approved by the project lead; extra hours
+  worked without approval are never paid as OT.
 - Lunch break 11:45–12:45; the daily lunch allowance requires working through it.
 - Leave is counted in 1-hour units, paid on the insurance base salary, and counts
   toward the 13th-month salary.
 - Many allowances, some taxable and some not; allowances and performance pay are
   **prorated by days actually worked**.
 - No social insurance during probation.
+
+### Both profiles
+- Pay tab can switch between actual pay so far and an estimate to the end of the
+  pay period (remaining workdays as full 8h days, no OT).
 
 ## Working notes for Claude
 - Do not invent business rules; if a case is not covered above, ask.
